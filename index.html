@@ -500,7 +500,7 @@ nav{
       </div>
     </div>
     <div class="form-row3">
-      <div class="form-group"><label>Pes (kg)</label><input type="number" step=".1" class="form-control" id="pPes" placeholder="100" oninput="updatePerfilCalc()"></div>
+      <div class="form-group"><label>Pes (kg) <span style="font-weight:400;opacity:.7">· de l'últim registre (Stats)</span></label><input type="number" step=".1" class="form-control" id="pPes" placeholder="100" readonly oninput="updatePerfilCalc()"></div>
       <div class="form-group"><label>Alçada (cm)</label><input type="number" class="form-control" id="pAlcada" placeholder="180" oninput="updatePerfilCalc()"></div>
       <div class="form-group"><label>Edat</label><input type="number" class="form-control" id="pEdat" placeholder="40" oninput="updatePerfilCalc()"></div>
     </div>
@@ -736,14 +736,27 @@ const BUILT_IN_RACES = [
 // ── PROFILE SYSTEM ──
 const DEFAULT_PROFILE = {
   nom:'Daniel', sexe:'home', pes:100, alcada:180, edat:40,
-  activitat:'moderat', objectiu:'perdre', deficit:400, pesObjectiu:88,
+  activitat:'lleuger', objectiu:'perdre', deficit:450, pesObjectiu:88,
   kcalMode:'auto', kcalManual:0
 };
 const ACTIVITY_MULT = {sedentari:1.2,lleuger:1.375,moderat:1.55,actiu:1.725,molt_actiu:1.9};
 
+// Pes actual = el de l'últim registre a Stats (és el que mana per al pla de dieta)
+function getCurrentWeight(){
+  const r=loadRegistres().filter(x=>x.pes>0).sort((a,b)=>a.date<b.date?-1:a.date>b.date?1:0);
+  return r.length?r[r.length-1].pes:null;
+}
 function loadProfile(){
   const raw=localStorage.getItem('dr_profile');
-  return raw?{...DEFAULT_PROFILE,...JSON.parse(raw)}:{...DEFAULT_PROFILE};
+  let p=raw?{...DEFAULT_PROFILE,...JSON.parse(raw)}:{...DEFAULT_PROFILE};
+  // Migració única: si encara tens els valors antics per defecte, passa als nous (pla 2.200 kcal)
+  if(raw&&!localStorage.getItem('dr_plan_v5')){
+    if(p.activitat==='moderat'&&p.deficit===400){p.activitat='lleuger';p.deficit=450;localStorage.setItem('dr_profile',JSON.stringify(p));}
+    localStorage.setItem('dr_plan_v5','1');
+  }
+  const w=getCurrentWeight();
+  if(w) p.pes=w;
+  return p;
 }
 function saveProfileData(p){localStorage.setItem('dr_profile',JSON.stringify(p));}
 
@@ -756,14 +769,15 @@ function calcNormalKcal(p){
   if(p.kcalMode==='manual'&&p.kcalManual>0) return p.kcalManual;
   const t=calcTDEE(p);
   const sign=p.objectiu==='guanyar'?1:p.objectiu==='mantenir'?0:-1;
-  return Math.round(t+sign*(p.deficit||400));
+  return Math.round((t+sign*(p.deficit||400))/25)*25;
 }
 
 function calcMacros(p){
   const n=calcNormalKcal(p);
-  const kcals={normal:n,diumenge:Math.round(n*.87),trampa:Math.round(n*1.18),carrega:Math.round(n*1.27),cursa:Math.round(n*1.45)};
+  // Pla: normal 2.200 · descans −300 · trampa +400 · càrrega +600 · cursa +1.000
+  const kcals={normal:n,diumenge:n-300,trampa:n+400,carrega:n+600,cursa:n+1000};
   const protRatio=p.objectiu==='guanyar'?2.0:p.objectiu==='mantenir'?1.6:1.85;
-  const fatPct={normal:.28,diumenge:.28,trampa:.30,carrega:.15,cursa:.12};
+  const fatPct={normal:.265,diumenge:.27,trampa:.277,carrega:.22,cursa:.18};
   const result={};
   Object.entries(kcals).forEach(([type,kcal])=>{
     const prot=Math.round(p.pes*protRatio);
@@ -775,6 +789,172 @@ function calcMacros(p){
 }
 
 function getMacros(){return calcMacros(loadProfile());}
+
+// ═══════════════════════════════════════════
+// GENERADOR DE MENÚS (segons pes → kcal i proteïna del dia)
+// ═══════════════════════════════════════════
+// Valors per 100 g. Carn, peix, arròs, pasta i civada: PES EN CRU / SEC.
+const GEN_FOODS={
+  oats:{n:'Civada (en sec)',k:389,p:17,c:66,g:7},
+  queso_batido:{n:'Formatge fresc batut 0%',k:46,p:8,c:4,g:.2},
+  banana:{n:'Plàtan',k:89,p:1.1,c:23,g:.3,u:120,un:['plàtan','plàtans']},
+  walnuts:{n:'Nous',k:654,p:15,c:14,g:65},
+  bread_int:{n:'Pa integral',k:247,p:10,c:41,g:3.5},
+  turkey_ham:{n:"Pernil de gall d'indi",k:105,p:17,c:2,g:3},
+  egg:{n:'Ou',k:155,p:13,c:1.1,g:11,u:60,un:['ou','ous']},
+  egg_white:{n:"Clares d'ou",k:52,p:11,c:.7,g:.2,s:10},
+  tomato:{n:'Tomàquet',k:18,p:.9,c:3.9,g:.2},
+  olive_oil:{n:'AOVE',k:884,p:0,c:0,g:100,s:1},
+  apple:{n:'Poma',k:52,p:.3,c:14,g:.2,u:180,un:['poma','pomes']},
+  whey:{n:'Proteïna whey',k:350,p:75,c:5,g:3},
+  milk_skim:{n:'Llet desnatada',k:34,p:3.4,c:5,g:.1,s:10},
+  blueberry:{n:'Nabius',k:57,p:.7,c:14,g:.3},
+  almonds:{n:'Ametlles',k:579,p:21,c:22,g:50},
+  skyr:{n:'Iogurt proteic / skyr',k:63,p:11,c:4,g:.2},
+  rice_cakes:{n:"Tortitas d'arròs",k:387,p:7,c:82,g:2.8},
+  peanut_butter:{n:'Mantequilla de cacauet',k:588,p:25,c:20,g:50},
+  rice:{n:'Arròs (en cru)',k:365,p:6.7,c:79,g:.7},
+  chicken:{n:'Pit de pollastre (cru)',k:120,p:22.5,c:0,g:2.6},
+  broccoli:{n:'Bròcoli',k:34,p:2.8,c:7,g:.4},
+  pasta_int:{n:'Pasta integral (en cru)',k:352,p:13,c:67,g:2.5},
+  tuna_can:{n:'Tonyina natural (llauna)',k:116,p:25.5,c:0,g:.8},
+  potato:{n:'Patata (crua)',k:77,p:2,c:17,g:.1},
+  hake:{n:'Lluç (cru)',k:86,p:18,c:0,g:1.5},
+  green_beans:{n:'Mongeta tendra',k:31,p:1.8,c:7,g:.1},
+  lentils:{n:'Llenties (cuites)',k:116,p:9,c:20,g:.4},
+  turkey:{n:"Pit de gall d'indi (cru)",k:105,p:23,c:0,g:1.2},
+  pepper:{n:'Pebrot',k:31,p:1,c:6,g:.3},
+  zucchini:{n:'Carabassó',k:17,p:1.2,c:3.1,g:.3},
+  melon:{n:'Meló',k:34,p:.8,c:8,g:.2},
+  cottage:{n:'Formatge cottage',k:98,p:11.1,c:3.4,g:4.3},
+  salmon:{n:'Salmó (cru)',k:208,p:20,c:0,g:13},
+  lettuce:{n:'Enciam',k:15,p:1.4,c:2.9,g:.2},
+  spinach:{n:'Espinacs',k:23,p:2.9,c:3.6,g:.4},
+  sweet_potato:{n:'Moniato (cru)',k:86,p:1.6,c:20,g:.1},
+  mushrooms:{n:'Xampinyons',k:22,p:3.1,c:3.3,g:.3},
+};
+
+// Cada ingredient: [id, grams base, grup]. Grups: P proteïna · C hidrats · F greix · V verdura (fix).
+// L'opció 0 de cada franja és el menú de l'1r dia (dimecres 9/12/2026).
+const MENU_SLOTS=[
+  {key:'esmorzar',time:'07:30',name:'Esmorzar',opts:[
+    [['oats',60,'C'],['queso_batido',250,'P'],['banana',120,'C'],['walnuts',10,'F']],
+    [['bread_int',80,'C'],['egg',120,'P'],['egg_white',100,'P'],['tomato',100,'V'],['olive_oil',10,'F'],['apple',180,'C']],
+    [['oats',60,'C'],['whey',30,'P'],['milk_skim',250,'C'],['blueberry',100,'C'],['almonds',10,'F']],
+  ]},
+  {key:'mitja',time:'10:30',name:'Mitja matinada',opts:[
+    [['bread_int',80,'C'],['turkey_ham',80,'P']],
+    [['skyr',200,'P'],['apple',180,'C'],['almonds',20,'F']],
+    [['queso_batido',200,'P'],['rice_cakes',30,'C'],['peanut_butter',15,'F']],
+  ]},
+  {key:'dinar',time:'13:30',name:'Dinar',opts:[
+    [['rice',80,'C'],['chicken',180,'P'],['broccoli',150,'V'],['olive_oil',15,'F']],
+    [['pasta_int',80,'C'],['tuna_can',160,'P'],['tomato',150,'V'],['olive_oil',12,'F']],
+    [['potato',300,'C'],['hake',220,'P'],['green_beans',200,'V'],['olive_oil',15,'F']],
+    [['lentils',200,'C'],['turkey',150,'P'],['pepper',100,'V'],['zucchini',100,'V'],['olive_oil',10,'F']],
+  ]},
+  {key:'berenar',time:'17:00',name:'Berenar',opts:[
+    [['skyr',200,'P'],['apple',180,'C'],['almonds',20,'F']],
+    [['cottage',200,'P'],['melon',200,'C']],
+    [['whey',30,'P'],['banana',120,'C'],['peanut_butter',10,'F']],
+  ]},
+  {key:'sopar',time:'21:00',name:'Sopar',opts:[
+    [['salmon',150,'P'],['egg_white',150,'P'],['lettuce',100,'V'],['tomato',100,'V']],
+    [['hake',200,'P'],['potato',150,'C'],['spinach',150,'V'],['olive_oil',10,'F']],
+    [['chicken',150,'P'],['sweet_potato',150,'C'],['mushrooms',150,'V'],['olive_oil',10,'F']],
+    [['egg',120,'P'],['egg_white',200,'P'],['queso_batido',150,'P'],['spinach',100,'V'],['mushrooms',100,'V'],['olive_oil',8,'F']],
+  ]},
+];
+const MENU_REF_DATE=new Date(2026,11,9);
+const CHEAT_MEAL={time:'13:30',name:'🍕 Àpat trampa',desc:'Àpat lliure moderat: pizza / pasta / hamburguesa + postre',kcal:900,prot:35,ch:100,greix:40};
+const MENU_NOTES={
+  trampa:"Només l'àpat del migdia és lliure; la resta del dia es manté net.",
+  carrega:'Càrrega de CH: la proteïna es manté, els hidrats pugen (arròs, pasta, patata, pa).',
+  cursa:'Esmorza 3 h abans de la sortida. Després de la cursa: proteïna + hidrats en els primers 30 min.',
+};
+let menuShift=0; // canvia amb el botó «Altres opcions»
+
+function clampN(v,a,b){return Math.min(b,Math.max(a,v));}
+
+// Genera el menú d'un dia perquè sumi les kcal i la proteïna objectiu (tgt = {kcal,prot,ch,greix}).
+// Idea: cada grup (P/C/F) té un factor d'escala; es resol un sistema 2×2 (kcal i proteïna).
+function buildMenu(date,tgt,type){
+  const d0=new Date(date.getFullYear(),date.getMonth(),date.getDate());
+  const diff=daysBetween(MENU_REF_DATE,d0);
+  const fixed={kcal:0,prot:0,ch:0,greix:0};
+  const parts=MENU_SLOTS.map(sl=>{
+    if(type==='trampa'&&sl.key==='dinar'){
+      fixed.kcal+=CHEAT_MEAL.kcal;fixed.prot+=CHEAT_MEAL.prot;fixed.ch+=CHEAT_MEAL.ch;fixed.greix+=CHEAT_MEAL.greix;
+      return {sl,cheat:true};
+    }
+    const n=sl.opts.length;
+    return {sl,items:sl.opts[(((diff+menuShift)%n)+n)%n]};
+  });
+  const G={P:{k:0,p:0,g:0},C:{k:0,p:0,g:0},F:{k:0,p:0,g:0},V:{k:0,p:0,g:0}};
+  parts.forEach(pt=>{if(pt.cheat)return;pt.items.forEach(([id,g,grp])=>{
+    const f=GEN_FOODS[id],x=g/100;G[grp].k+=f.k*x;G[grp].p+=f.p*x;G[grp].g+=f.g*x;});});
+  const K=tgt.kcal-fixed.kcal,PR=tgt.prot-fixed.prot,FT=tgt.greix-fixed.greix;
+  let sP=1,sC=1,sF=1;
+  // Resol sP i sC (kcal + proteïna) per a un factor de greix sF donat
+  const solve=()=>{
+    const A=K-sF*G.F.k-G.V.k,B=PR-sF*G.F.p-G.V.p;
+    const det=G.P.k*G.C.p-G.C.k*G.P.p;
+    if(Math.abs(det)>1e-6){sP=(A*G.C.p-G.C.k*B)/det;sC=(G.P.k*B-G.P.p*A)/det;}
+    sP=clampN(sP,.4,2.5);
+    sC=clampN((A-sP*G.P.k)/G.C.k,.3,3.5);       // els hidrats tanquen les kcal
+  };
+  for(let it=0;it<5;it++){
+    solve();
+    sF=clampN((FT-(sP*G.P.g+sC*G.C.g+G.V.g))/G.F.g,.3,1.6);
+  }
+  solve(); // última passada amb el greix definitiu perquè les kcal quadrin
+  const scale={P:sP,C:sC,F:sF,V:1};
+  // 1) Quantitats escalades i arrodonides (ous/fruita en unitats, la resta de 5 en 5 g)
+  const rows=parts.map(pt=>pt.cheat?null:pt.items.map(([id,g,grp])=>{
+    const f=GEN_FOODS[id],raw=g*scale[grp],st=f.s||(grp==='V'?10:5);
+    const gr=f.u?Math.max(1,Math.round(raw/f.u))*f.u:Math.max(st,Math.round(raw/st)*st);
+    return {f,grp,gr,st};
+  }));
+  const kcalOf=()=>rows.reduce((a,r)=>a+(r?r.reduce((b,i)=>b+i.f.k*i.gr/100,0):0),0)+fixed.kcal;
+  // 2) L'arrodoniment d'unitats pot desviar les kcal: es corregeix amb els hidrats (grams, no unitats)
+  const adj=rows.flat().filter(i=>i&&i.grp==='C'&&!i.f.u);
+  for(let n=0;n<80&&adj.length;n++){
+    const diff=tgt.kcal-kcalOf();
+    const it=adj.reduce((m,i)=>i.gr>m.gr?i:m,adj[0]);
+    const step=it.f.k*it.st/100;
+    if(Math.abs(diff)<step/2) break;
+    if(diff>0) it.gr+=it.st; else if(it.gr>it.st) it.gr-=it.st; else break;
+  }
+  // 3) Menú final i totals reals (calculats amb les quantitats arrodonides)
+  const tot={kcal:0,prot:0,ch:0,greix:0};
+  const meals=parts.map((pt,i)=>{
+    if(pt.cheat){
+      Object.keys(tot).forEach(k=>tot[k]+=CHEAT_MEAL[k]);
+      return {time:CHEAT_MEAL.time,name:CHEAT_MEAL.name,desc:CHEAT_MEAL.desc,kcal:CHEAT_MEAL.kcal,prot:CHEAT_MEAL.prot,ch:CHEAT_MEAL.ch,greix:CHEAT_MEAL.greix};
+    }
+    const m={time:pt.sl.time,name:pt.sl.name,kcal:0,prot:0,ch:0,greix:0};
+    const txt=rows[i].map(({f,gr})=>{
+      const x=gr/100;m.kcal+=f.k*x;m.prot+=f.p*x;m.ch+=f.c*x;m.greix+=f.g*x;
+      if(f.u){const n=gr/f.u;return `${n} ${n===1?f.un[0]:f.un[1]}`;}
+      return `${f.n} ${gr} g`;
+    });
+    ['kcal','prot','ch','greix'].forEach(k=>{m[k]=Math.round(m[k]);tot[k]+=m[k];});
+    m.desc=txt.join(' + ');
+    return m;
+  });
+  return {meals,totals:tot,note:MENU_NOTES[type]||''};
+}
+
+function mealHTML(m){
+  return `<div class="meal-item">
+    <div class="meal-time">${m.time}</div>
+    <div class="meal-info"><div class="meal-name">${m.name}</div><div class="meal-desc">${m.desc}</div>
+      <div style="font-size:10px;color:var(--text2);margin-top:2px">P ${m.prot}g · CH ${m.ch}g · G ${m.greix}g</div></div>
+    <div class="meal-kcal">${m.kcal} kcal</div>
+  </div>`;
+}
+function shuffleMenu(){menuShift++;renderDiet();}
+
 
 const MUSCLES = ['pit','biceps','triceps','espatlla','trapezi','esquena','cames'];
 const MUSCLE_LABELS = {pit:'Pit',biceps:'Bíceps',triceps:'Tríceps',espatlla:'Espatlles',trapezi:'Trapezi',esquena:'Esquena',cames:'Cames'};
@@ -1962,64 +2142,59 @@ function renderDashboard(){
     </div>`;
 
   // MEALS
-  const plan=MEAL_PLAN[dow]||MEAL_PLAN[1];
-  const mealScale=base.kcal/(plan.kcal||2200);
-  document.getElementById('dashMeals').innerHTML=plan.meals.map(m=>`
-    <div class="meal-item">
-      <div class="meal-time">${m.time}</div>
-      <div class="meal-info"><div class="meal-name">${m.name}</div><div class="meal-desc">${m.desc}</div></div>
-      <div class="meal-kcal">${Math.round(m.kcal*mealScale)} kcal</div>
-    </div>`).join('');
+  const menu=buildMenu(now,base,type);
+  document.getElementById('dashMeals').innerHTML=menu.meals.map(mealHTML).join('');
 }
 
 // ═══════════════════════════════════════════
 // DIET
 // ═══════════════════════════════════════════
-let selectedDietDay=today().getDay();
+let selectedDietOffset=0; // 0 = avui, 1 = demà, …
 
 function renderDiet(){
   const trainings=loadTrainings();
-  const ds=dateStr(today());
-  const order=[1,2,3,4,5,6,0];
-  const dayLetters=['D','L','M','X','J','V','S'];
   const dayNames3=['Dg','Dl','Dm','Dc','Dj','Dv','Ds'];
+  const fullNames=['Diumenge','Dilluns','Dimarts','Dimecres','Dijous','Divendres','Dissabte'];
+  const dates=[0,1,2,3,4,5,6].map(i=>{const d=new Date(today());d.setDate(d.getDate()+i);return d;});
 
-  document.getElementById('dietDaySelector').innerHTML=order.map(d=>{
-    const plan=MEAL_PLAN[d];
+  document.getElementById('dietDaySelector').innerHTML=dates.map((d,i)=>{
+    const t=getDayType(d);
     const cls=['day-btn',
-      d===selectedDietDay?'active':'',
-      plan.type==='trampa'?'trampa':'',
-      plan.type==='diumenge'?'rest':'',
+      i===selectedDietOffset?'active':'',
+      t==='trampa'?'trampa':'',
+      t==='diumenge'?'rest':'',
+      t==='carrega'?'carrega':'',
+      t==='cursa'?'cursa':'',
     ].filter(Boolean).join(' ');
-    return `<button class="${cls}" onclick="selectDietDay(${d})">
-      <span>${dayNames3[d]}</span><span class="dn">${dayLetters[d]}</span>
+    return `<button class="${cls}" onclick="selectDietDay(${i})">
+      <span>${i===0?'Avui':dayNames3[d.getDay()]}</span><span class="dn">${d.getDate()}</span>
     </button>`;
   }).join('');
 
-  const plan=MEAL_PLAN[selectedDietDay]||MEAL_PLAN[1];
-  const info=getDayTypeInfo(plan.type);
+  const date=dates[selectedDietOffset]||dates[0];
+  const ds=dateStr(date);
+  const type=getDayType(date);
+  const info=getDayTypeInfo(type);
   const profile=loadProfile();
-  const dynMacros=getMacros()[plan.type]||getMacros().normal;
-  const scaleFactor=dynMacros.kcal/(plan.kcal||2200);
-  const fullNames=['Diumenge','Dilluns','Dimarts','Dimecres','Dijous','Divendres','Dissabte'];
+  const dynMacros=getMacros()[type]||getMacros().normal;
   const bmr=calcBMR(profile);
 
   document.getElementById('dietDayBanner').innerHTML=`
     <div class="day-banner" style="background:${info.color}22;border:1px solid ${info.color}44">
       <div class="icon">${info.icon}</div>
       <div class="info">
-        <div class="title" style="color:${info.color}">${fullNames[selectedDietDay]} · ${info.label}</div>
+        <div class="title" style="color:${info.color}">${fullNames[date.getDay()]} ${date.getDate()}/${date.getMonth()+1} · ${info.label}</div>
         <div class="sub">${info.sub}</div>
       </div>
     </div>`;
 
-  // Training impact for today (only if selected day is today)
-  const todayDow=today().getDay();
+  // L'entrenament registrat només compta per a avui
   let adjMacros={...dynMacros};
-  if(selectedDietDay===todayDow){
+  document.getElementById('dietImpact').innerHTML='';
+  if(selectedDietOffset===0){
     const impact=calcTrainingImpact(trainings,ds);
     if(impact.kcal>0){
-      adjMacros=getAdjustedMacros(plan.type,impact.kcal);
+      adjMacros=getAdjustedMacros(type,impact.kcal);
       document.getElementById('dietImpact').innerHTML=`
         <div class="impact-banner" style="background:#22c55e22;border:1px solid #22c55e44">
           <div class="imp-icon">🔥</div>
@@ -2028,15 +2203,9 @@ function renderDiet(){
             <div class="imp-sub">Base ${dynMacros.kcal} + entreno ${impact.kcal} = <strong>${adjMacros.kcal} kcal</strong> totals recomanades</div>
           </div>
         </div>`;
-    } else {
-      document.getElementById('dietImpact').innerHTML='';
     }
-  } else {
-    document.getElementById('dietImpact').innerHTML='';
   }
 
-  const scalePct=Math.round((scaleFactor-1)*100);
-  const scaleLabel=scaleFactor!==1?` · Quantitats ${scaleFactor>1?'+':''}${scalePct}% vs. base`:'';
   document.getElementById('dietMacroCard').innerHTML=`
     <div class="card-title">MACROS DEL DIA</div>
     <div class="macro-row">
@@ -2046,27 +2215,27 @@ function renderDiet(){
       <div class="macro-pill"><div class="val" style="color:var(--purple)">${adjMacros.greix}g</div><div class="lbl">Greix</div></div>
     </div>
     <div style="font-size:11px;color:var(--text2);margin-top:6px">
-      Metabolisme basal: ${bmr} kcal · ${adjMacros.kcal>bmr?'Superàvit +':'Dèficit '}${Math.abs(adjMacros.kcal-bmr)} kcal${scaleLabel}
+      Calculat amb ${profile.pes} kg (últim registre) · Metabolisme basal: ${bmr} kcal · menjant ${adjMacros.kcal-bmr>=0?'+':''}${adjMacros.kcal-bmr} kcal sobre el basal
     </div>`;
 
-  const totalScaledKcal=Math.round(plan.meals.reduce((a,m)=>a+m.kcal,0)*scaleFactor);
+  const menu=buildMenu(date,adjMacros,type);
+  const t=menu.totals;
   document.getElementById('dietMealsCard').innerHTML=`
-    <div class="card-title">ÀPATS (${plan.meals.length})${scaleFactor!==1?` · Factor ×${scaleFactor.toFixed(2)}`:''}
-      ${scaleFactor!==1?`<span style="font-size:10px;color:var(--text2);font-weight:400;margin-left:6px">Ajusta les quantitats ×${scaleFactor.toFixed(2)}</span>`:''}
+    <div class="card-title" style="display:flex;justify-content:space-between;align-items:center">
+      <span>ÀPATS (${menu.meals.length})</span>
+      <button class="btn btn-sm btn-ghost" onclick="shuffleMenu()">🔀 Altres opcions</button>
     </div>
-    ${plan.meals.map(m=>`
-      <div class="meal-item">
-        <div class="meal-time">${m.time}</div>
-        <div class="meal-info"><div class="meal-name">${m.name}</div><div class="meal-desc">${m.desc}</div></div>
-        <div class="meal-kcal">${Math.round(m.kcal*scaleFactor)} kcal</div>
-      </div>`).join('')}
+    ${menu.meals.map(mealHTML).join('')}
     <div style="margin-top:10px;padding-top:8px;border-top:1px solid var(--border);display:flex;justify-content:space-between;font-weight:700;font-size:14px">
-      <span>Total àpats</span>
-      <span style="color:var(--orange)">${totalScaledKcal} kcal</span>
-    </div>`;
+      <span>Total menú</span>
+      <span style="color:var(--orange)">${t.kcal} kcal</span>
+    </div>
+    <div style="font-size:11px;color:var(--text2);margin-top:4px">P ${t.prot}g · CH ${t.ch}g · G ${t.greix}g · Objectiu ${adjMacros.kcal} kcal</div>
+    ${menu.note?`<div style="font-size:11px;color:var(--text2);margin-top:6px">ℹ️ ${menu.note}</div>`:''}
+    <div style="font-size:11px;color:var(--text2);margin-top:6px">⚖️ Pesos en cru (pollastre, peix, arròs, pasta) i civada en sec. Les quantitats es recalculen amb el teu pes.</div>`;
 }
 
-function selectDietDay(d){selectedDietDay=d;renderDiet();}
+function selectDietDay(i){selectedDietOffset=i;renderDiet();}
 
 // ═══════════════════════════════════════════
 // CALENDAR
@@ -2745,7 +2914,7 @@ document.querySelectorAll('.overlay').forEach(o=>{
 // PWA / SERVICE WORKER
 // ═══════════════════════════════════════════
 const SW_CODE=`
-const CACHE='daniel-runner-v4';
+const CACHE='daniel-runner-v5';
 self.addEventListener('install',e=>{e.waitUntil(caches.open(CACHE).then(c=>c.addAll(['./'])));self.skipWaiting();});
 self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(ks=>Promise.all(ks.filter(k=>k!==CACHE).map(k=>caches.delete(k)))));self.clients.claim();});
 self.addEventListener('fetch',e=>{e.respondWith(caches.match(e.request).then(r=>r||fetch(e.request).then(res=>{const cl=res.clone();caches.open(CACHE).then(c=>c.put(e.request,cl));return res;}).catch(()=>caches.match('./'))));});

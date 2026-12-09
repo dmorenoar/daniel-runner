@@ -47,10 +47,13 @@ Pla nutricional setmanal complet:
 - **Impacte entrenament**: si hi ha entrenament, les kcal s'ajusten sumant l'extra cremat
 
 **D'on surten les dades:**
-- El pla base (`MEAL_PLAN`) té 7 plantilles de menú (L-D) amb kcal de referència ~2200 kcal/dia
-- `scaleFactor = kcal_objectiu_del_perfil / kcal_base_plantilla` → totes les kcal dels àpats s'escalen proporcionalment
-- L'objectiu de kcal ve del perfil: `TDEE ± dèficit/superàvit` o manual
-- Tipus de dia: normal (×1.0), diumenge (×0.87), trampa (×1.18), càrrega CH (×1.27), cursa (×1.45)
+- **Pes**: el de l'últim registre a Stats (`getCurrentWeight`). El camp de pes del Perfil és de només lectura.
+- **Kcal del dia**: dia normal = TDEE − dèficit (arrodonit a 25 kcal; amb 100 kg ≈ 2.200). La resta de dies sumen o resten a aquest valor: descans −300, trampa +400, càrrega CH +600, cursa +1.000.
+- **Proteïna**: 1,85 g per kg de pes (≈185 g amb 100 kg), igual tots els dies.
+- **Menús**: `buildMenu()` genera 5 àpats amb ingredients i grams. Resol un sistema 2×2 (kcal i proteïna) escalant els grups de proteïna i hidrats, i ajusta el greix; després arrodoneix i corregeix amb els hidrats perquè el total quadri (±5 kcal). Pesos en cru (carn, peix, arròs, pasta) i civada en sec.
+- **Variants**: cada franja horària té 3-4 opcions que roten per dia; el botó «Altres opcions» en canvia la combinació. L'1r dia (9/12/2026) és el menú de la proposta original.
+- **Dies**: el selector mostra els 7 dies a partir d'avui i el tipus de dia ve de les curses (càrrega els 3 dies previs, cursa, dissabte trampa, diumenge descans).
+- **Dissabte**: el dinar és un àpat lliure fix de 900 kcal; la resta d'àpats s'ajusten a la resta del dia.
 
 ---
 
@@ -253,7 +256,7 @@ Totes les dades es desen **exclusivament al dispositiu** via `localStorage` del 
 - **Un sol fitxer**: `index.html` (autocontingut)
 - **PWA**: Service Worker integrat per funcionar offline
 - **Charts**: Chart.js 4.4.1 via CDN
-- **Service Worker cache**: `daniel-runner-v4`
+- **Service Worker cache**: `daniel-runner-v5`
 - **Repositori**: `https://github.com/dmorenoar/daniel-runner.git`
 - **Publicació automàtica**: cada canvi es puja a GitHub automàticament via hook de Claude Code
 
@@ -267,3 +270,4 @@ Totes les dades es desen **exclusivament al dispositiu** via `localStorage` del 
 | v2 | Gamificació, assoliments, compte enrere curses |
 | v3 | Sistema de perfil, càlcul BMR/TDEE, macros dinàmics, caminar MET, vista setmanal entrenament, dèficit calòric |
 | v4 | Base de dades d'aliments (70+ aliments) amb indicadors de salut, preferits/exclosos, suplementació en perfil, llista de la compra setmanal, publicació automàtica GitHub |
+| v5 | Dieta generada a partir del pes actual: kcal per tipus de dia (1.900 / 2.200 / 2.600 / 2.800 / 3.200 amb 100 kg), menús amb grams calculats, selector de 7 dies, botó «Altres opcions» |
