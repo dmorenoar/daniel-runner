@@ -500,7 +500,7 @@ nav{
       </div>
     </div>
     <div class="form-row3">
-      <div class="form-group"><label>Pes (kg) <span style="font-weight:400;opacity:.7">· de l'últim registre (Stats)</span></label><input type="number" step=".1" class="form-control" id="pPes" placeholder="100" readonly oninput="updatePerfilCalc()"></div>
+      <div class="form-group"><label>Pes (kg) <span style="font-weight:400;opacity:.7">· es desa com a nou registre a Stats</span></label><input type="number" step=".1" class="form-control" id="pPes" placeholder="100" oninput="updatePerfilCalc()"></div>
       <div class="form-group"><label>Alçada (cm)</label><input type="number" class="form-control" id="pAlcada" placeholder="180" oninput="updatePerfilCalc()"></div>
       <div class="form-group"><label>Edat</label><input type="number" class="form-control" id="pEdat" placeholder="40" oninput="updatePerfilCalc()"></div>
     </div>
@@ -2863,7 +2863,18 @@ function savePerfilPage(){
     kcalManual:mode==='manual'?parseInt(document.getElementById('pKcalManual').value)||0:0,
   };
   saveProfileData(p);
-  showToast(`✅ Perfil desat! ${calcNormalKcal(p)} kcal/dia`);
+  // Si has canviat el pes, es guarda com a registre d'avui (el pes actual surt de l'últim registre)
+  const cur=getCurrentWeight();
+  if(p.pes>0&&p.pes!==cur){
+    const regs=loadRegistres(),ds=dateStr(today()),h=p.alcada/100;
+    const imc=parseFloat((p.pes/(h*h)).toFixed(1));
+    const e=regs.find(r=>r.date===ds);
+    if(e){e.pes=p.pes;e.imc=imc;}
+    else regs.push({date:ds,pes:p.pes,imc,greig:null,agua:null,prot:null,visceral:null,muscul:null,ossia:null,metabolisme:null,edat:null,nota:'Des del perfil'});
+    regs.sort((a,b)=>a.date.localeCompare(b.date));
+    saveRegistres(regs);
+  }
+  showToast(`✅ Perfil desat! ${calcNormalKcal(loadProfile())} kcal/dia`);
 }
 
 // ═══════════════════════════════════════════
@@ -2914,7 +2925,7 @@ document.querySelectorAll('.overlay').forEach(o=>{
 // PWA / SERVICE WORKER
 // ═══════════════════════════════════════════
 const SW_CODE=`
-const CACHE='daniel-runner-v5';
+const CACHE='daniel-runner-v6';
 self.addEventListener('install',e=>{e.waitUntil(caches.open(CACHE).then(c=>c.addAll(['./'])));self.skipWaiting();});
 self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(ks=>Promise.all(ks.filter(k=>k!==CACHE).map(k=>caches.delete(k)))));self.clients.claim();});
 self.addEventListener('fetch',e=>{e.respondWith(caches.match(e.request).then(r=>r||fetch(e.request).then(res=>{const cl=res.clone();caches.open(CACHE).then(c=>c.put(e.request,cl));return res;}).catch(()=>caches.match('./'))));});
