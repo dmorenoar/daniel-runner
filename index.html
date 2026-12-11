@@ -1731,6 +1731,20 @@ function getDayType(date){
   return 'normal';
 }
 
+// Dies normals: entrenes (kcal normals) o descanses (−300 kcal). Per defecte només el diumenge és descans.
+function loadTrainFlags(){try{return JSON.parse(localStorage.getItem('dr_train_flags')||'{}');}catch(e){return {};}}
+function getEffectiveDayType(date){
+  const t=getDayType(date);
+  if(t!=='normal'&&t!=='diumenge') return t;
+  const f=loadTrainFlags()[dateStr(date)];
+  const trains=(f===undefined)?(t==='normal'):f;
+  return trains?'normal':'diumenge';
+}
+function setTrainDay(ds,trains){
+  const f=loadTrainFlags();f[ds]=trains;localStorage.setItem('dr_train_flags',JSON.stringify(f));
+  renderDiet();
+}
+
 function getRaceForDate(ds){
   return getAllRaces().find(r=>r.date===ds);
 }
@@ -1981,7 +1995,7 @@ function renderDashboard(){
   const now=today();
   const ds=dateStr(now);
   const dow=now.getDay();
-  const type=getDayType(now);
+  const type=getEffectiveDayType(now);
   const info=getDayTypeInfo(type);
   const profile=loadProfile();
   const macros=getMacros();
@@ -2158,7 +2172,7 @@ function renderDiet(){
   const dates=[0,1,2,3,4,5,6].map(i=>{const d=new Date(today());d.setDate(d.getDate()+i);return d;});
 
   document.getElementById('dietDaySelector').innerHTML=dates.map((d,i)=>{
-    const t=getDayType(d);
+    const t=getEffectiveDayType(d);
     const cls=['day-btn',
       i===selectedDietOffset?'active':'',
       t==='trampa'?'trampa':'',
@@ -2173,7 +2187,7 @@ function renderDiet(){
 
   const date=dates[selectedDietOffset]||dates[0];
   const ds=dateStr(date);
-  const type=getDayType(date);
+  const type=getEffectiveDayType(date);
   const info=getDayTypeInfo(type);
   const profile=loadProfile();
   const dynMacros=getMacros()[type]||getMacros().normal;
@@ -2186,7 +2200,11 @@ function renderDiet(){
         <div class="title" style="color:${info.color}">${fullNames[date.getDay()]} ${date.getDate()}/${date.getMonth()+1} · ${info.label}</div>
         <div class="sub">${info.sub}</div>
       </div>
-    </div>`;
+    </div>
+    ${(type==='normal'||type==='diumenge')?`<div style="display:flex;gap:8px;margin-top:8px">
+      <button class="btn btn-sm ${type==='normal'?'btn-green':'btn-ghost'}" style="flex:1" onclick="setTrainDay('${ds}',true)">💪 Entreno</button>
+      <button class="btn btn-sm ${type==='diumenge'?'btn-green':'btn-ghost'}" style="flex:1" onclick="setTrainDay('${ds}',false)">😴 Sense entreno</button>
+    </div>`:''}`;
 
   // L'entrenament registrat només compta per a avui
   let adjMacros={...dynMacros};
@@ -2925,7 +2943,7 @@ document.querySelectorAll('.overlay').forEach(o=>{
 // PWA / SERVICE WORKER
 // ═══════════════════════════════════════════
 const SW_CODE=`
-const CACHE='daniel-runner-v6';
+const CACHE='daniel-runner-v7';
 self.addEventListener('install',e=>{e.waitUntil(caches.open(CACHE).then(c=>c.addAll(['./'])));self.skipWaiting();});
 self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(ks=>Promise.all(ks.filter(k=>k!==CACHE).map(k=>caches.delete(k)))));self.clients.claim();});
 self.addEventListener('fetch',e=>{e.respondWith(caches.match(e.request).then(r=>r||fetch(e.request).then(res=>{const cl=res.clone();caches.open(CACHE).then(c=>c.put(e.request,cl));return res;}).catch(()=>caches.match('./'))));});
