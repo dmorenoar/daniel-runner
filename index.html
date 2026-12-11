@@ -945,13 +945,47 @@ function buildMenu(date,tgt,type){
   return {meals,totals:tot,note:MENU_NOTES[type]||''};
 }
 
-function mealHTML(m){
+// Últim menú mostrat a cada vista (per poder copiar-lo)
+const lastMenu={};
+const DAY_FULL=['Diumenge','Dilluns','Dimarts','Dimecres','Dijous','Divendres','Dissabte'];
+
+function mealHTML(m,ctx,i){
   return `<div class="meal-item">
     <div class="meal-time">${m.time}</div>
     <div class="meal-info"><div class="meal-name">${m.name}</div><div class="meal-desc">${m.desc}</div>
       <div style="font-size:10px;color:var(--text2);margin-top:2px">P ${m.prot}g · CH ${m.ch}g · G ${m.greix}g</div></div>
-    <div class="meal-kcal">${m.kcal} kcal</div>
+    <div style="display:flex;flex-direction:column;align-items:flex-end;gap:4px">
+      <div class="meal-kcal">${m.kcal} kcal</div>
+      <button class="btn btn-sm btn-ghost" style="padding:2px 8px;font-size:11px" onclick="copyMeal('${ctx}',${i})">📋 Copiar</button>
+    </div>
   </div>`;
+}
+function mealText(m){
+  // Un ingredient per línia: fàcil de llegir i de reenviar per WhatsApp
+  const items=m.cheat?[m.desc]:m.desc.split(' + ');
+  return `*${m.name} (${m.time})*\n`+items.map(x=>'- '+x).join('\n');
+}
+function copyText(txt,okMsg){
+  const done=()=>showToast(okMsg);
+  const fallback=()=>{
+    const ta=document.createElement('textarea');ta.value=txt;ta.style.position='fixed';ta.style.opacity='0';
+    document.body.appendChild(ta);ta.select();
+    try{document.execCommand('copy');done();}catch(e){showToast('⚠️ No s\'ha pogut copiar');}
+    document.body.removeChild(ta);
+  };
+  if(navigator.clipboard&&window.isSecureContext) navigator.clipboard.writeText(txt).then(done,fallback);
+  else fallback();
+}
+function copyMeal(ctx,i){
+  const L=lastMenu[ctx];if(!L)return;
+  copyText(mealText(L.menu.meals[i]),'📋 '+L.menu.meals[i].name+' copiat');
+}
+function copyDay(ctx){
+  const L=lastMenu[ctx];if(!L)return;
+  const d=L.date;
+  const head=`*Menú ${DAY_FULL[d.getDay()]} ${d.getDate()}/${d.getMonth()+1}*`;
+  const foot='Pesos en cru (carn, peix, arròs, pasta) i civada en sec.';
+  copyText([head,...L.menu.meals.map(mealText),foot].join('\n\n'),'📋 Menú del dia copiat');
 }
 function shuffleMenu(){menuShift++;renderDiet();}
 
@@ -2157,7 +2191,8 @@ function renderDashboard(){
 
   // MEALS
   const menu=buildMenu(now,base,type);
-  document.getElementById('dashMeals').innerHTML=menu.meals.map(mealHTML).join('');
+  lastMenu.dash={menu,date:now};
+  document.getElementById('dashMeals').innerHTML=menu.meals.map((m,i)=>mealHTML(m,'dash',i)).join('');
 }
 
 // ═══════════════════════════════════════════
@@ -2238,12 +2273,16 @@ function renderDiet(){
 
   const menu=buildMenu(date,adjMacros,type);
   const t=menu.totals;
+  lastMenu.diet={menu,date};
   document.getElementById('dietMealsCard').innerHTML=`
     <div class="card-title" style="display:flex;justify-content:space-between;align-items:center">
       <span>ÀPATS (${menu.meals.length})</span>
-      <button class="btn btn-sm btn-ghost" onclick="shuffleMenu()">🔀 Altres opcions</button>
+      <span style="display:flex;gap:6px">
+        <button class="btn btn-sm btn-ghost" onclick="copyDay('diet')">📋 Copiar dia</button>
+        <button class="btn btn-sm btn-ghost" onclick="shuffleMenu()">🔀 Altres</button>
+      </span>
     </div>
-    ${menu.meals.map(mealHTML).join('')}
+    ${menu.meals.map((m,i)=>mealHTML(m,'diet',i)).join('')}
     <div style="margin-top:10px;padding-top:8px;border-top:1px solid var(--border);display:flex;justify-content:space-between;font-weight:700;font-size:14px">
       <span>Total menú</span>
       <span style="color:var(--orange)">${t.kcal} kcal</span>
@@ -2943,7 +2982,7 @@ document.querySelectorAll('.overlay').forEach(o=>{
 // PWA / SERVICE WORKER
 // ═══════════════════════════════════════════
 const SW_CODE=`
-const CACHE='daniel-runner-v7';
+const CACHE='daniel-runner-v8';
 self.addEventListener('install',e=>{e.waitUntil(caches.open(CACHE).then(c=>c.addAll(['./'])));self.skipWaiting();});
 self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(ks=>Promise.all(ks.filter(k=>k!==CACHE).map(k=>caches.delete(k)))));self.clients.claim();});
 self.addEventListener('fetch',e=>{e.respondWith(caches.match(e.request).then(r=>r||fetch(e.request).then(res=>{const cl=res.clone();caches.open(CACHE).then(c=>c.put(e.request,cl));return res;}).catch(()=>caches.match('./'))));});
